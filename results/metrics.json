@@ -1,0 +1,49 @@
+{
+  "dataset": "synthetic only",
+  "n_stacks": 180,
+  "n_spectra": 2950,
+  "n_energy_features": 5501,
+  "n_train_stacks": 135,
+  "n_test_stacks": 45,
+  "split_strategy": "GroupShuffleSplit by sample_id; test_size=0.25; random_state=42",
+  "model_comparison": {
+    "Extra Trees": {
+      "micro_f1": 0.9768378650553877,
+      "macro_f1": 0.9634496149387187,
+      "micro_precision": 1.0,
+      "micro_recall": 0.9547244094488189,
+      "exact_match_accuracy": 0.9102040816326531,
+      "per_element_f1": {
+        "O": 0.9978181818181818,
+        "Al": 0.9595959595959596,
+        "Si": 0.9448818897637795,
+        "Ti": 0.963302752293578,
+        "Cr": 0.9652173913043478,
+        "Fe": 0.9605263157894737,
+        "Ni": 0.9651741293532339,
+        "Cu": 0.9572649572649573,
+        "Zn": 0.9572649572649573
+      }
+    },
+    "Random Forest": {
+      "micro_f1": 0.994067237969677,
+      "macro_f1": 0.9906975943302998,
+      "micro_precision": 0.9986754966887417,
+      "micro_recall": 0.989501312335958,
+      "exact_match_accuracy": 0.9768707482993197,
+      "per_element_f1": {
+        "O": 0.9992737835875091,
+        "Al": 0.9852216748768473,
+        "Si": 0.9924812030075187,
+        "Ti": 0.9865470852017937,
+        "Cr": 0.9873417721518988,
+        "Fe": 0.9743589743589743,
+        "Ni": 0.9951690821256038,
+        "Cu": 1.0,
+        "Zn": 0.9958847736625515
+      }
+    }
+  },
+  "selected_model": "Random Forest",
+  "warning": "Metrics measure recovery within this simplified synthetic simulator only. They are not evidence of performance on experimental XPS data."
+}

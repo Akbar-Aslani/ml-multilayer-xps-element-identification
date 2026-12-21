@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parent
 ELEMENTS = ["O", "Al", "Si", "Ti", "Cr", "Fe", "Ni", "Cu", "Zn"]
 LINES = {"O": 531.0, "Al": 74.5, "Si": 103.3, "Ti": 458.5,
          "Cr": 576.5, "Fe": 710.8, "Ni": 854.0, "Cu": 932.7, "Zn": 1021.8}

@@ -16,3 +16,16 @@ env/
 .DS_Store
 Thumbs.db
 
+# Generated datasets
+data/*.csv
+data/*.csv.gz
+synthetic_xps_depth_profiles.csv.gz
+synthetic_stack_metadata.csv
+
+# Trained models
+*.joblib
+*.pkl
+
+# Temporary files
+*.tmp
+*.log
