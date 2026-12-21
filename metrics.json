@@ -1,0 +1,24 @@
+{
+  "dataset_type": "fully synthetic; not experimental data",
+  "random_seed": 20261221,
+  "n_stacks": 180,
+  "n_spectra": 2992,
+  "n_train_spectra": 2222,
+  "n_test_spectra": 770,
+  "group_split": "sample_id grouped; 25% of complete stacks held out",
+  "micro_f1": 0.7954267047774601,
+  "macro_f1": 0.5751490327494984,
+  "exact_match_accuracy": 0.3974025974025974,
+  "per_element_f1": {
+    "O": 0.9809104258443465,
+    "Al": 0.5833333333333334,
+    "Si": 0.5098039215686274,
+    "Ti": 0.2828282828282828,
+    "Cr": 0.4230769230769231,
+    "Fe": 0.2716049382716049,
+    "Ni": 0.5964912280701754,
+    "Cu": 0.8208092485549133,
+    "Zn": 0.7074829931972789
+  },
+  "caveat": "Performance measures recovery of labels in this simplified synthetic simulator only; it is not evidence of performance on experimental XPS data."
+}
