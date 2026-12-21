@@ -1,6 +1,7 @@
-"""Generate a reproducible, fully synthetic XPS-like multilayer dataset.
+"""Generate a reproducible synthetic XPS depth-profile dataset.
 
-This is an educational forward model, not a substitute for SESSA or experimental spectra.
+Educational forward model only; not a substitute for SESSA or experimental XPS.
+Peak positions, chemical shifts, attenuation and backgrounds are simplified.
 """
 from pathlib import Path
 import numpy as np
@@ -8,16 +9,12 @@ import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 ELEMENTS = ["O", "Al", "Si", "Ti", "Cr", "Fe", "Ni", "Cu", "Zn"]
-# Approximate survey-region core-level anchors (eV); chemical shifts below are illustrative.
-LINES = {"O": 531.0, "Al": 74.5, "Si": 103.3, "Ti": 458.5, "Cr": 576.5,
-         "Fe": 710.8, "Ni": 854.0, "Cu": 932.7, "Zn": 1021.8}
-# Approximate spin-orbit splitting and main:secondary area ratios for selected doublets.
-DOUBLET = {
-    "Al": (0.44, 0.50), "Si": (0.60, 0.50), "Ti": (5.7, 0.50),
-    "Cr": (9.0, 0.50), "Fe": (13.1, 0.50), "Ni": (17.3, 0.50),
-    "Cu": (19.8, 0.50), "Zn": (23.1, 0.50)
-}
-# Formula, illustrative chemical shift from elemental anchor, and material family.
+LINES = {"O": 531.0, "Al": 74.5, "Si": 103.3, "Ti": 458.5,
+         "Cr": 576.5, "Fe": 710.8, "Ni": 854.0, "Cu": 932.7, "Zn": 1021.8}
+# (spin-orbit separation eV, secondary/main integrated-area ratio); illustrative.
+DOUBLET = {"Al": (0.44, 0.50), "Si": (0.60, 0.50), "Ti": (5.7, 0.50),
+           "Cr": (9.0, 0.50), "Fe": (13.1, 0.50), "Ni": (17.3, 0.50),
+           "Cu": (19.8, 0.50), "Zn": (23.1, 0.50)}
 MATERIALS = {
     "SiO2":  ({"Si": 1, "O": 2}, {"Si": 0.7, "O": 0.0}),
     "TiO2":  ({"Ti": 1, "O": 2}, {"Ti": 1.8, "O": 0.0}),
@@ -28,46 +25,81 @@ MATERIALS = {
     "Cr2O3": ({"Cr": 2, "O": 3}, {"Cr": 1.4, "O": 0.0}),
     "Cu":    ({"Cu": 1}, {"Cu": 0.0}),
 }
+LABEL_THRESHOLD = 0.02
 
-def gaussian(x, mu, sigma):
-    return np.exp(-0.5 * ((x - mu) / sigma) ** 2)
 
-def add_peak(spectrum, energy, center, sigma, area):
-    """Add a normalized Gaussian peak."""
-    spectrum += area * gaussian(energy, center, sigma) / (sigma * np.sqrt(2*np.pi))
+def add_gaussian(y, energy, center, sigma, area):
+    y += area * np.exp(-0.5 * ((energy - center) / sigma) ** 2) / (
+        sigma * np.sqrt(2.0 * np.pi)
+    )
 
-def make_spectrum(energy, elemental_fractions, chemical_shifts, rng, sample_shift,
-                  sensitivity, sigma, background_level):
-    """Create a survey spectrum with illustrative shifts, doublets and inelastic tails."""
-    y = np.zeros_like(energy, dtype=float)
-    for el, fraction in elemental_fractions.items():
-        if fraction <= 0:
+
+def material_weights_at_depth(depth, stack, boundaries, total_depth,
+                              interface_width, attenuation_length):
+    """Approximate the material mixture sampled at a sputter depth."""
+    offsets = np.arange(-5.0, 12.0001, 0.5)
+    weights = np.exp(-0.5 * (offsets / interface_width) ** 2)
+    weights *= np.where(offsets >= 0,
+                        np.exp(-np.maximum(offsets, 0) / attenuation_length), 1.0)
+    weights /= weights.sum()
+    result = {name: 0.0 for name in MATERIALS}
+    for offset, weight in zip(offsets, weights):
+        z = np.clip(depth + offset, 0.0, total_depth - 1e-6)
+        idx = min(int(np.searchsorted(boundaries, z, side="right")), 2)
+        result[stack[idx]] += float(weight)
+    return result
+
+
+def make_spectrum(energy, material_weights, rng, sample_shift, sensitivities,
+                  sigma, background_level, counts_scale):
+    """Sum separate chemical-environment peaks, then apply counting/readout noise."""
+    expected = np.zeros_like(energy, dtype=float)
+
+    # Keep chemical environments separate: do not average shifts from adjacent layers.
+    for material, weight in material_weights.items():
+        if weight <= 0:
             continue
-        center = LINES[el] + chemical_shifts.get(el, 0.0) + sample_shift + rng.normal(0, 0.06)
-        area = fraction * sensitivity[el] * rng.uniform(0.88, 1.12)
-        if el in DOUBLET:
-            split, secondary_ratio = DOUBLET[el]
-            add_peak(y, energy, center, sigma, area / (1 + secondary_ratio))
-            add_peak(y, energy, center + split, sigma, area * secondary_ratio / (1 + secondary_ratio))
-        else:
-            add_peak(y, energy, center, sigma, area)
-        # Broad low-amplitude tail as a crude inelastic-loss contribution.
-        tail = np.where(energy >= center, np.exp(-(energy-center)/18.0), 0.0)
-        y += 0.012 * area * tail / (18.0)
-    # Smooth sloping background; deliberately not a full Shirley/Tougaard treatment.
-    y += background_level * (0.75 + 0.25 * energy / energy.max())
-    y += 0.0000025 * energy
-    y += rng.normal(0, background_level * 0.22, size=energy.size)
-    return np.clip(y, 0, None)
+        formula, shifts = MATERIALS[material]
+        total_atoms = sum(formula.values())
+        for element, count in formula.items():
+            atomic_fraction = count / total_atoms
+            center = (LINES[element] + shifts.get(element, 0.0) + sample_shift
+                      + rng.normal(0.0, 0.06))
+            area = weight * atomic_fraction * sensitivities[element] * rng.uniform(0.92, 1.08)
+            if element in DOUBLET:
+                split, secondary_ratio = DOUBLET[element]
+                add_gaussian(expected, energy, center, sigma,
+                             area / (1.0 + secondary_ratio))
+                add_gaussian(expected, energy, center + split, sigma,
+                             area * secondary_ratio / (1.0 + secondary_ratio))
+            else:
+                add_gaussian(expected, energy, center, sigma, area)
+
+            # Simplified inelastic-loss tail; not a Tougaard background.
+            tail = np.where(energy >= center, np.exp(-(energy - center) / 18.0), 0.0)
+            expected += 0.012 * area * tail / 18.0
+
+    expected += background_level * (0.75 + 0.25 * energy / energy.max())
+    expected += 0.0000025 * energy
+
+    # Poisson counting statistics plus a small additive readout-noise term.
+    counts = rng.poisson(np.clip(expected * counts_scale, 0.0, None))
+    noisy = counts / counts_scale
+    noisy += rng.normal(0.0, background_level * 0.05, size=energy.size)
+    return np.clip(noisy, 0.0, None)
+
 
 def main(seed=20261221, n_samples=180):
     rng = np.random.default_rng(seed)
-    energy = np.arange(0.0, 1100.1, 0.2)
+    energy = np.arange(0.0, 1100.0001, 0.2)
     rows, metadata = [], []
-    formula_fractions = {}
+
+    fractions_by_material = {}
     for material, (formula, _) in MATERIALS.items():
         total = sum(formula.values())
-        formula_fractions[material] = {el: formula.get(el, 0) / total for el in ELEMENTS}
+        fractions_by_material[material] = {
+            el: formula.get(el, 0) / total for el in ELEMENTS
+        }
 
     for sid in range(n_samples):
         stack = []
@@ -75,59 +107,77 @@ def main(seed=20261221, n_samples=180):
             candidate = str(rng.choice(list(MATERIALS)))
             if not stack or candidate != stack[-1]:
                 stack.append(candidate)
+
         thicknesses = rng.uniform(7.0, 15.0, 3)
         boundaries = np.cumsum(thicknesses)
-        total_depth = boundaries[-1]
+        total_depth = float(boundaries[-1])
         depths = np.arange(0.5, total_depth, 2.0)
-        sample_shift = rng.normal(0.0, 0.22)  # illustrative charging/calibration offset
+        sample_shift = rng.normal(0.0, 0.22)
         sigma = rng.uniform(0.65, 1.05)
         background_level = rng.uniform(0.004, 0.010)
-        sensitivity = {el: rng.uniform(0.75, 1.25) for el in ELEMENTS}
+        sensitivities = {el: rng.uniform(0.75, 1.25) for el in ELEMENTS}
         attenuation_length = rng.uniform(1.8, 3.2)
-        interface_width = rng.uniform(0.35, 1.0)  # depth-resolution/roughness proxy
+        interface_width = rng.uniform(0.35, 1.0)
+        counts_scale = rng.uniform(2.0e4, 5.0e4)
 
         for depth in depths:
             layer_idx = min(int(np.searchsorted(boundaries, depth, side="right")), 2)
-            # Gaussian-smoothed depth response around the sputtered surface.
-            offsets = np.arange(-5.0, 12.1, 0.5)
-            weights = np.exp(-0.5 * (offsets / interface_width) ** 2)
-            weights *= np.where(offsets >= 0, np.exp(-np.maximum(offsets, 0)/attenuation_length), 1.0)
-            weights /= weights.sum()
+            weights = material_weights_at_depth(
+                depth, stack, boundaries, total_depth,
+                interface_width, attenuation_length
+            )
+            # Continuous element fractions in the information depth.
             fractions = {el: 0.0 for el in ELEMENTS}
-            shifts = {el: 0.0 for el in ELEMENTS}
-            for offset, weight in zip(offsets, weights):
-                z = np.clip(depth + offset, 0.0, total_depth - 1e-5)
-                idx = min(int(np.searchsorted(boundaries, z, side="right")), 2)
-                mat = stack[idx]
-                _, mat_shifts = MATERIALS[mat]
+            for material, weight in weights.items():
                 for el in ELEMENTS:
-                    f = formula_fractions[mat][el]
-                    fractions[el] += weight * f
-                    shifts[el] += weight * f * mat_shifts.get(el, 0.0)
-            # Convert weighted shifts to per-element average shifts.
-            shifts = {el: shifts[el] / fractions[el] if fractions[el] > 0 else 0.0 for el in ELEMENTS}
-            spectrum = make_spectrum(energy, fractions, shifts, rng, sample_shift,
-                                     sensitivity, sigma, background_level)
-            row = {"sample_id": f"S{sid:03d}", "sputter_depth_nm": round(float(depth), 2),
-                   "layer_index": layer_idx, "layer_material": stack[layer_idx]}
-            row.update({f"y_{el}": int(MATERIALS[stack[layer_idx]][0].get(el, 0) > 0) for el in ELEMENTS})
-            row.update({f"be_{int(e)}": float(v) for e, v in zip(energy, spectrum)})
+                    fractions[el] += weight * fractions_by_material[material][el]
+
+            spectrum = make_spectrum(
+                energy, weights, rng, sample_shift, sensitivities,
+                sigma, background_level, counts_scale
+            )
+            row = {
+                "sample_id": f"S{sid:03d}",
+                "sputter_depth_nm": round(float(depth), 2),
+                "layer_index": layer_idx,
+                "layer_material": stack[layer_idx],
+            }
+            # Labels now correspond to simulated spectral contributors, not just
+            # the nominal layer at the current sputter depth.
+            row.update({f"y_{el}": int(fractions[el] >= LABEL_THRESHOLD)
+                        for el in ELEMENTS})
+            row.update({f"fraction_{el}": fractions[el] for el in ELEMENTS})
+            row.update({f"be_{e:.1f}": float(v) for e, v in zip(energy, spectrum)})
             rows.append(row)
 
         metadata.append({
-            "sample_id": f"S{sid:03d}", "layer_1": stack[0], "layer_2": stack[1], "layer_3": stack[2],
+            "sample_id": f"S{sid:03d}",
+            "layer_1": stack[0], "layer_2": stack[1], "layer_3": stack[2],
             "thickness_1_nm": round(float(thicknesses[0]), 2),
             "thickness_2_nm": round(float(thicknesses[1]), 2),
             "thickness_3_nm": round(float(thicknesses[2]), 2),
-            "simulator_seed": seed
+            "boundary_1_nm": round(float(boundaries[0]), 2),
+            "boundary_2_nm": round(float(boundaries[1]), 2),
+            "simulator_seed": seed,
+            "label_threshold_atomic_fraction": LABEL_THRESHOLD,
+            "energy_step_eV": 0.2,
+            "attenuation_length_nm": attenuation_length,
+            "interface_width_nm": interface_width,
+            "counts_scale": counts_scale,
         })
 
     data_dir = ROOT / "data"
     data_dir.mkdir(exist_ok=True)
-    pd.DataFrame(rows).to_csv(data_dir / "synthetic_xps_depth_profiles.csv.gz",
-                              index=False, compression="gzip")
-    pd.DataFrame(metadata).to_csv(data_dir / "synthetic_stack_metadata.csv", index=False)
+    pd.DataFrame(rows).to_csv(
+        data_dir / "synthetic_xps_depth_profiles.csv.gz",
+        index=False, compression="gzip"
+    )
+    pd.DataFrame(metadata).to_csv(
+        data_dir / "synthetic_stack_metadata.csv", index=False
+    )
     print(f"Wrote {len(rows)} spectra from {n_samples} synthetic stacks.")
+    print(f"{len(energy)} energy points per spectrum; step = 0.2 eV.")
+
 
 if __name__ == "__main__":
     main()
