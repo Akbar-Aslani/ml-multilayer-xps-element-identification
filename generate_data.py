@@ -62,7 +62,7 @@ def make_spectrum(energy, elemental_fractions, chemical_shifts, rng, sample_shif
 
 def main(seed=20261221, n_samples=180):
     rng = np.random.default_rng(seed)
-    energy = np.arange(0.0, 1100.1, 2.0)
+    energy = np.arange(0.0, 1100.1, 0.2)
     rows, metadata = [], []
     formula_fractions = {}
     for material, (formula, _) in MATERIALS.items():
